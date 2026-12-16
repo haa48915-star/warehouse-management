@@ -63,7 +63,7 @@ dialog label>*{display:block;width:100%;margin-top:3px}
 </style>
 </head>
 <body>
-<div id="cloudGate"><section class="gate-card"><h1>مزامنة المستودع</h1><p>سجّل الدخول بالبريد المسموح للمزامنة. لا تُنقل بيانات المتصفح المحلية؛ القاعدة الفارغة تبدأ ببيانات تجريبية.</p><label>البريد الإلكتروني<input id="authEmail" type="email" autocomplete="username" required value="asil638@gmail.com"></label><label>كلمة المرور<input id="authPassword" type="password" autocomplete="current-password" required minlength="6"></label><div class="gate-actions"><button id="authLogin" class="btn pri" type="button">دخول</button><button id="authRegister" class="btn" type="button">إنشاء حساب</button></div><div id="authErr" role="status"></div></section></div>
+<div id="cloudGate"><section class="gate-card"><h1>مزامنة المستودع</h1><p>سجّل الدخول بالبريد المسموح للمزامنة. لا تُنقل بيانات المتصفح المحلية؛ القاعدة الفارغة تبدأ ببيانات تجريبية.</p><label>البريد الإلكتروني<input id="authEmail" type="email" autocomplete="username" required value="asilver638@gmail.com"></label><label>كلمة المرور<input id="authPassword" type="password" autocomplete="current-password" required minlength="6"></label><div class="gate-actions"><button id="authLogin" class="btn pri" type="button">دخول</button><button id="authRegister" class="btn" type="button">إنشاء حساب</button></div><div id="authErr" role="status"></div></section></div>
 <aside id="nav"></aside>
 <div class="wrap">
   <header>
@@ -116,7 +116,7 @@ function save(sync=true){
 }
 // ===== Firebase Auth + Firestore =====
 const firebaseConfig={apiKey:'AIzaSyABgRY7bjQG2Q92JVYvnMoGE5bhvlDIVtk',authDomain:'s1tt-aaef5.firebaseapp.com',projectId:'s1tt-aaef5',storageBucket:'s1tt-aaef5.firebasestorage.app',messagingSenderId:'849352312205',appId:'1:849352312205:web:6c57aad1d45e3c787029c4',measurementId:'G-HZ0T09DW0H'};
-const ALLOWED_EMAIL='asil638@gmail.com';
+const ALLOWED_EMAIL='asilver638@gmail.com';
 let fbAuth=null,fbDb=null,cloudUser=null,cloudReady=false,cloudQueue=Promise.resolve(),cloudBooted=false,cloudWriting=0,cloudUnsubs=[];
 let cloudState={categories:null,items:null,transactions:null,settings:null},cloudIds={categories:new Set(),items:new Set(),transactions:new Set()},syncedTxIds=new Set();
 const showGate=m=>{const g=$('#cloudGate');if(g)g.hidden=false;const e=$('#authErr');if(e)e.textContent=m||''};
