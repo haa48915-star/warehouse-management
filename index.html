@@ -10,6 +10,10 @@
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.6/JsBarcode.all.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+
 <style>
 .labels{display:flex;flex-wrap:wrap;gap:8px}.lbl{background:#fff;color:#000;border:1px solid #bbb;padding:6px;text-align:center;break-inside:avoid;max-width:100%}.lbl svg{display:block;max-width:100%;margin:auto}
 :root{--bg:#f1f4f3;--card:#fff;--ink:#16272b;--mut:#62747a;--line:#dbe3e2;--acc:#0f6e6a;--side:#10282d}
@@ -47,9 +51,19 @@ dialog label>*{display:block;width:100%;margin-top:3px}
 .menu,.print{display:none}
 @media(max-width:800px){aside{transform:translateX(100%)}body.nav aside{transform:none}.wrap{margin:0;padding:10px}.menu{display:inline-flex}}
 @media print{aside,header,.bar,.pager,#toast{display:none!important}.wrap{margin:0;padding:0}:root,[data-theme=dark]{--bg:#fff;--card:#fff;--ink:#000;--mut:#333;--line:#bbb}.print{display:block;margin-bottom:12px}.card{border:0;padding:0}table{white-space:normal;font-size:12px}}
+
+#cloudGate{position:fixed;inset:0;z-index:100;background:var(--bg);display:grid;place-items:center;padding:18px}
+#cloudGate[hidden]{display:none}#cloudGate .gate-card{width:min(420px,96vw);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:24px;box-shadow:0 10px 35px #0002}
+#cloudGate h1{font-size:21px;margin-bottom:8px}#cloudGate p{color:var(--mut);margin-bottom:14px}
+#cloudGate label{display:block;margin:12px 0 4px}#cloudGate input{width:100%;margin-top:4px}
+#cloudGate .gate-actions{display:flex;gap:8px;margin-top:14px}#cloudGate .gate-actions button{flex:1;justify-content:center}
+#cloudGate #authErr{color:#c33;white-space:pre-wrap;margin-top:12px;min-height:1.2em}
+#signout{display:none}
+
 </style>
 </head>
 <body>
+<div id="cloudGate"><section class="gate-card"><h1>مزامنة المستودع</h1><p>سجّل الدخول بالبريد المسموح للمزامنة. لا تُنقل بيانات المتصفح المحلية؛ القاعدة الفارغة تبدأ ببيانات تجريبية.</p><label>البريد الإلكتروني<input id="authEmail" type="email" autocomplete="username" required value="asil638@gmail.com"></label><label>كلمة المرور<input id="authPassword" type="password" autocomplete="current-password" required minlength="6"></label><div class="gate-actions"><button id="authLogin" class="btn pri" type="button">دخول</button><button id="authRegister" class="btn" type="button">إنشاء حساب</button></div><div id="authErr" role="status"></div></section></div>
 <aside id="nav"></aside>
 <div class="wrap">
   <header>
@@ -57,6 +71,7 @@ dialog label>*{display:block;width:100%;margin-top:3px}
     <h2 id="title"></h2><span id="date"></span>
     <button class="btn pri" data-a="scan"><i data-lucide="scan-line"></i>مسح</button>
     <button class="btn" data-a="theme" aria-label="الوضع الليلي"><i data-lucide="moon"></i></button>
+    <button class="btn" id="signout" data-a="signout">خروج</button>
   </header>
   <main id="main"></main>
 </div>
@@ -95,7 +110,94 @@ function clean(d){
 // ===== التخزين المحلي =====
 let S;
 try{const r=localStorage.getItem(KEY);S=r?clean(JSON.parse(r)):seed()}catch{S=seed()}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch{toast('تنبيه: المتصفح يمنع الحفظ، خذ نسخة احتياطية');return false}}
+function save(sync=true){
+  try{localStorage.setItem(cloudUser?KEY+'_'+cloudUser.uid:KEY,JSON.stringify(S));if(sync&&cloudReady)queueCloud();return true}
+  catch{toast('تعذر الحفظ محلياً؛ تحقق من مساحة المتصفح');return false}
+}
+// ===== Firebase Auth + Firestore =====
+const firebaseConfig={apiKey:'AIzaSyABgRY7bjQG2Q92JVYvnMoGE5bhvlDIVtk',authDomain:'s1tt-aaef5.firebaseapp.com',projectId:'s1tt-aaef5',storageBucket:'s1tt-aaef5.firebasestorage.app',messagingSenderId:'849352312205',appId:'1:849352312205:web:6c57aad1d45e3c787029c4',measurementId:'G-HZ0T09DW0H'};
+const ALLOWED_EMAIL='asil638@gmail.com';
+let fbAuth=null,fbDb=null,cloudUser=null,cloudReady=false,cloudQueue=Promise.resolve(),cloudBooted=false,cloudWriting=0,cloudUnsubs=[];
+let cloudState={categories:null,items:null,transactions:null,settings:null},cloudIds={categories:new Set(),items:new Set(),transactions:new Set()},syncedTxIds=new Set();
+const showGate=m=>{const g=$('#cloudGate');if(g)g.hidden=false;const e=$('#authErr');if(e)e.textContent=m||''};
+const userCol=name=>fbDb.collection('users').doc(cloudUser.uid).collection(name);
+function localCloudSave(){try{localStorage.setItem(KEY+'_'+cloudUser.uid,JSON.stringify(S))}catch{}}
+async function seedCloudDemo(){
+  const d=seed(),b=fbDb.batch(),base=fbDb.collection('users').doc(cloudUser.uid);
+  d.categories.forEach(x=>b.set(base.collection('categories').doc(x.id),x));
+  d.items.forEach(x=>b.set(base.collection('items').doc(x.id),x));
+  d.transactions.forEach(x=>b.set(base.collection('transactions').doc(x.id),x));
+  b.set(base.collection('settings').doc('main'),d.settings);await b.commit();
+  syncedTxIds=new Set(d.transactions.map(x=>x.id));cloudState={categories:d.categories,items:d.items,transactions:d.transactions,settings:d.settings};cloudReady=true;$('#cloudGate').hidden=true;$('#signout').style.display='inline-flex';applyCloudState();go('dash');
+}
+function applyCloudState(){
+  const s=seed(),c=cloudState;
+  S=clean({categories:c.categories||[],items:c.items||[],transactions:c.transactions||[],settings:c.settings||s.settings});
+  localCloudSave();
+}
+function stopCloudWatch(){cloudUnsubs.forEach(f=>{try{f()}catch{}});cloudUnsubs=[]}
+function watchCloud(){
+  stopCloudWatch();const collections=['categories','items','transactions'];
+  collections.forEach(name=>cloudUnsubs.push(userCol(name).onSnapshot(snap=>{
+    cloudIds[name]=new Set(snap.docs.map(d=>d.id));cloudState[name]=snap.docs.map(d=>({id:d.id,...d.data()}));
+    if(cloudReady&&!cloudWriting){syncedTxIds=new Set((cloudState.transactions||[]).map(t=>t.id));applyCloudState();go(page)}
+    else maybeBootCloud();
+  },e=>showGate('تعذر قراءة '+name+': '+e.message))));
+  cloudUnsubs.push(userCol('settings').doc('main').onSnapshot(doc=>{
+    cloudState.settings=doc.exists?doc.data():null;
+    if(cloudReady&&!cloudWriting){applyCloudState();go(page)}else if(!cloudReady)maybeBootCloud();
+  },e=>showGate('تعذر قراءة الإعدادات: '+e.message)));
+}
+async function maybeBootCloud(){
+  if(cloudBooted||!['categories','items','transactions','settings'].every(k=>cloudState[k]!==null))return;
+  cloudBooted=true;
+  const empty=['categories','items','transactions'].every(k=>cloudState[k].length===0)&&!cloudState.settings;
+  try{
+    if(empty){await seedCloudDemo();return}
+    cloudReady=true;applyCloudState();$('#cloudGate').hidden=true;$('#signout').style.display='inline-flex';go('dash');
+  }catch(e){cloudBooted=false;showGate('تعذر بدء المزامنة: '+e.message)}
+}
+function queueCloud(){
+  if(!cloudReady||!cloudUser)return;
+  cloudQueue=cloudQueue.then(async()=>{
+    cloudWriting++;try{
+    const pending=S.transactions.filter(t=>!syncedTxIds.has(t.id));
+    const names=['categories','items','transactions'];
+    // Publish item metadata without overwriting the server quantity.
+    for(const i of S.items){const {quantity,...meta}=i;await userCol('items').doc(i.id).set(meta,{merge:true})}
+    for(const t of pending){
+      const ir=userCol('items').doc(t.itemId),tr=userCol('transactions').doc(t.id);
+      await fbDb.runTransaction(async tx=>{
+        const snap=await tx.get(ir),current=snap.exists?(Number(snap.data().quantity)||0):0;
+        let next=t.type==='IN'?current+Number(t.quantity):t.type==='OUT'?current-Number(t.quantity):Number(t.quantity);
+        if(t.type==='OUT'&&next<0)throw new Error('الكمية المتاحة في السحابة لا تكفي لهذه الحركة. حدّث الصفحة وحاول مجدداً.');
+        tx.set(ir,{quantity:next},{merge:true});tx.set(tr,t);
+      });
+      syncedTxIds.add(t.id);
+    }
+    for(const c of S.categories)await userCol('categories').doc(c.id).set(c);
+    await userCol('settings').doc('main').set(S.settings);
+    for(const name of names){const want=new Set(S[name].map(x=>x.id));for(const id of cloudIds[name])if(!want.has(id))await userCol(name).doc(id).delete()}
+    }finally{cloudWriting--;if(cloudReady&&!cloudWriting){applyCloudState();go(page)}}
+  }).catch(e=>{toast('تعذرت المزامنة: '+e.message);console.error('Firestore sync failed',e)});
+}
+async function enterCloud(user){
+  if((user.email||'').toLowerCase()!==ALLOWED_EMAIL||!user.emailVerified){
+    const msg=!user.emailVerified?'تحقق من بريدك عبر رسالة التفعيل، ثم سجّل الدخول مجدداً.':'هذا البريد غير مصرح له باستخدام مستودعك.';
+    showGate(msg);if(!user.emailVerified)user.sendEmailVerification().catch(()=>{});await fbAuth.signOut();return;
+  }
+  stopCloudWatch();cloudUser=user;fbDb=firebase.firestore();cloudReady=false;cloudBooted=false;cloudState={categories:null,items:null,transactions:null,settings:null};cloudIds={categories:new Set(),items:new Set(),transactions:new Set()};syncedTxIds=new Set();
+  $('#cloudGate').hidden=true;$('#signout').style.display='inline-flex';watchCloud();
+}
+function bootCloudAuth(){
+  try{firebase.initializeApp(firebaseConfig);fbAuth=firebase.auth();fbDb=firebase.firestore();
+    $('#authLogin').onclick=async()=>{try{const email=$('#authEmail').value.trim().toLowerCase(),pass=$('#authPassword').value;if(email!==ALLOWED_EMAIL)throw new Error('استخدم البريد المصرح به فقط.');await fbAuth.signInWithEmailAndPassword(email,pass)}catch(e){showGate(e.message)}};
+    $('#authRegister').onclick=async()=>{try{const email=$('#authEmail').value.trim().toLowerCase(),pass=$('#authPassword').value;if(email!==ALLOWED_EMAIL)throw new Error('إنشاء الحساب متاح فقط للبريد المصرح به.');if(pass.length<6)throw new Error('كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.');const c=await fbAuth.createUserWithEmailAndPassword(email,pass);await c.user.sendEmailVerification();showGate('أرسلنا رسالة تحقق إلى بريدك. افتحها ثم ارجع وسجّل الدخول.');await fbAuth.signOut()}catch(e){showGate(e.message)}};
+    fbAuth.onAuthStateChanged(user=>{if(user)enterCloud(user);else{stopCloudWatch();cloudUser=null;cloudReady=false;$('#signout').style.display='none';showGate('سجّل الدخول للمتابعة.')}});
+  }catch(e){showGate('تعذر تحميل Firebase. تحقق من اتصال الإنترنت وإعدادات المشروع. '+e.message)}
+}
+function signOutCloud(){if(fbAuth)fbAuth.signOut()}
+
 
 // ===== دوال الأعمال =====
 const item=id=>S.items.find(x=>x.id==id);
@@ -211,6 +313,7 @@ const log=(type,itemId,quantity,note,date=day())=>S.transactions.push({id:uid(),
 // ===== الإجراءات =====
 const A={
 go,
+signout:signOutCloud,
 scan:()=>scanBox(),
 camera:startCam,
 labelOne:id=>showLabels(id),
@@ -439,7 +542,7 @@ document.addEventListener('keydown',e=>{
   if(e.key=='Enter'){if(typed.length>2){e.preventDefault();onScan(typed)}typed=''}
   else if(e.key.length==1)typed+=e.key;
 });
-save();go('dash');
+bootCloudAuth();
 </script>
 </body>
 </html>
